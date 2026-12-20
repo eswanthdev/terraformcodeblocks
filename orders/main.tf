@@ -197,12 +197,12 @@ resource "aws_s3_bucket_versioning" "logs" {
 # New in this change: a search service.
 resource "aws_instance" "search" {
   ami           = data.aws_ami.linux.id
-  instance_type = "m5.2xlarge"
+  instance_type = "t3.xlarge"
   subnet_id     = module.network.private_subnets[0]
   tags          = merge(local.common_tags, { Name = "orders-search" })
 
   root_block_device {
-    volume_type = "gp2"
+    volume_type = "gp3"
     volume_size = 300
   }
 }
