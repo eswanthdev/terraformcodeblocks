@@ -56,7 +56,7 @@ resource "aws_instance" "api" {
 # No type is named, so AWS creates gp2. No owner tag either.
 resource "aws_ebs_volume" "exports" {
   availability_zone = "ap-south-1a"
-  size              = 200
+  size              = 400
 
   tags = {
     Name = "orders-exports"
@@ -185,4 +185,41 @@ resource "aws_lb" "web" {
   name               = "orders-web"
   load_balancer_type = "application"
   subnets            = module.network.public_subnets
+}
+
+resource "aws_s3_bucket_versioning" "logs" {
+  bucket = aws_s3_bucket.logs.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+# New in this change: a search service.
+resource "aws_instance" "search" {
+  ami           = data.aws_ami.linux.id
+  instance_type = "m5.2xlarge"
+  subnet_id     = module.network.private_subnets[0]
+  tags          = merge(local.common_tags, { Name = "orders-search" })
+
+  root_block_device {
+    volume_type = "gp2"
+    volume_size = 300
+  }
+}
+
+resource "aws_lambda_function" "indexer" {
+  function_name = "orders-indexer"
+  runtime       = "python3.13"
+  handler       = "app.handler"
+  memory_size   = 2048
+  timeout       = 300
+  filename      = "build/indexer.zip"
+  role          = aws_iam_role.functions.arn
+}
+
+resource "aws_ebs_volume" "search_index" {
+  availability_zone = "ap-south-1a"
+  type              = "gp3"
+  size              = 500
+  tags              = local.common_tags
 }
