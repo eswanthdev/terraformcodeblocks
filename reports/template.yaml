@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Sample reporting job for testing the CostLens code check. Not deployed.
+
+Parameters:
+  Stage:
+    Type: String
+    AllowedValues: [dev, prod]
+  ServerSize:
+    Type: String
+    Default: m5.xlarge
+  Image:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
+
+Resources:
+  # A large server with a gp2 root disk.
+  Builder:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref ServerSize
+      ImageId: !Ref Image
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp2
+            VolumeSize: 80
+      Tags:
+        - Key: owner
+          Value: reports
+
+  # Only in prod. No type is named, so it is gp2.
+  Scratch:
+    Type: AWS::EC2::Volume
+    Condition: IsProd
+    Properties:
+      Size: 500
+      AvailabilityZone: !GetAtt Builder.AvailabilityZone
+
+  Results:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: owner
+          Value: reports
+
+  # 2048 MB.
+  Render:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: index.handler
+      MemorySize: 2048
+      Timeout: 900
+      Role: !GetAtt RenderRole.Arn
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"ok": True}
+
+  RenderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  Archive:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: mysql
+      DBInstanceClass: db.m5.large
+      AllocatedStorage: "100"
+      StorageType: gp3
+      MultiAZ: !If [IsProd, true, false]
+      ManageMasterUserPassword: true
+      MasterUsername: reports
